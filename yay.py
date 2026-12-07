@@ -6,7 +6,7 @@
   yay code            code mode: Frontier 2, auto mode on, and a briefing on the project in the current folder
   yay --selftest      check the plumbing without a model
 """
-import atexit, base64, hashlib, http.client, itertools, json, os, re, shutil, signal, subprocess, sys, termios, threading, time, urllib.request
+import atexit, base64, fnmatch, hashlib, http.client, itertools, json, os, re, shutil, signal, subprocess, sys, termios, threading, time, urllib.request
 import readline  # importing it gives input() arrow keys and history
 from pathlib import Path
 
@@ -73,11 +73,13 @@ SHOW = False  # ctrl-t or /thoughts: print the model's thinking instead of hidin
 CODE = False  # `yay code`: the brain is briefed on the project in the current folder and works as a coding agent
 AUTO = False  # /auto: actions the guard finds safe run without asking
 ASKED = ""  # the person's latest message, shown to the guard as the intent
+OK = set()  # actions the person answered "a" to: not asked about again this session
+RULES = HERE / "rules.json"  # {folder: {"allow": [patterns], "deny": [patterns]}} for auto mode, written by /allow and /deny
 # auto mode never clears these on the model's word alone: a wrong "safe" would be irreversible or leak something
 HARD = (r"\b(sudo|rm|rmdir|dd|mkfs|diskutil|shutdown|reboot|curl|wget|nc|ssh|scp|rsync|launchctl|chmod|chown|killall|pkill)\b"
         # eval only as a shell command (at the start, or after ; & | ( or a backtick): eval( inside a script is the guard's call
         r"|(?:^|[;&|(`])\s*eval\b"
-        r"|\bgit\s+(push|reset|clean|rebase)|\|\s*(ba|z)?sh\b|\.ssh|\.env|[Kk]eychain")
+        r"|\bgit\s+(push|reset|clean|rebase)|\|\s*(ba|z)?sh\b|\.ssh|\.env|[Kk]eychain|rules\.json")
 
 # ---------------------------------------------------------------- terminal UI
 TTY = sys.stdout.isatty()  # piped output gets plain text: no colors, spinner or cursor moves
@@ -94,7 +96,7 @@ def banner():
     print(f"{DIM}╭{'─' * (w + 2)}╮{OFF}")
     for code, text in ((BOLD, "◆ yay"), ("", f"  local · private · {NAME}{' · code mode' if CODE else ''}"), (DIM, f"  {cwd}")):
         print(f"{DIM}│{OFF} {code}{text[:w].ljust(w)}{OFF} {DIM}│{OFF}")
-    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /cd · /new · ctrl-d{OFF}\n")
+    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /cd · /new · ctrl-d{OFF}\n")
 
 
 def ask(think):
@@ -245,8 +247,26 @@ def complete(system, user, max_tokens):
     return json.load(urllib.request.urlopen(req, timeout=300))["choices"][0]["message"]["content"].strip()
 
 
+def rules(saved=None):
+    """(allow, deny) command patterns the person saved for the current folder or a folder above it."""
+    try:
+        saved = json.loads(RULES.read_text()) if saved is None else saved
+    except (OSError, ValueError):
+        return [], []  # no file, or a broken one: nothing is allowed by rule, and the guard still judges everything
+    here = Path.cwd().resolve()
+    hit = [v for k, v in saved.items() if Path(k) in (here, *here.parents)]
+    return [p for v in hit for p in v.get("allow", [])], [p for v in hit for p in v.get("deny", [])]
+
+
 def command_risk(command):
     """'' if auto mode may run the command unasked, otherwise the reason the person must decide. Fails closed."""
+    allow, deny = rules()
+    if p := next((p for p in deny if fnmatch.fnmatchcase(command, p)), None):
+        return f"your rule `{p}` asks"
+    # shortcut: an allow rule only clears a single plain command, so `swift build*` can't carry `; rm -rf ~` along with it;
+    # parse the command properly if rules ever need to cover pipes or redirects
+    if not re.search(r"[;&|`$<>\n]", command) and any(fnmatch.fnmatchcase(command, p) for p in allow):
+        return ""
     if m := re.search(HARD, command):
         return f"`{m[0].strip()}` always asks"
     try:
@@ -270,19 +290,25 @@ def write_risk(p):
         rel = p.resolve().relative_to(cwd)
     except ValueError:
         return "outside the current directory"
+    if p.resolve() == RULES.resolve():
+        return "yay's own rules file"
     return "hidden file or folder" if any(part.startswith(".") for part in rel.parts) else ""
 
 
-def allowed(risk=None):
-    """Ask the person. In auto mode the caller passes the guard's finding: '' skips the question."""
-    if risk == "":
-        print(f"  {DIM}auto-approved{OFF}")
+def allowed(risk=None, key=None):
+    """Ask the person. In auto mode the caller passes the guard's finding: '' skips the question.
+    key names the action, so answering "a" stops yay asking about that same action for the rest of the session."""
+    if risk == "" or key in OK:
+        print(f"  {DIM}{'auto-approved' if risk == '' else 'approved earlier this session'}{OFF}")
         return True
     if risk:
         print(f"  {YELLOW}guard: {vis(risk)}{OFF}")
     if sys.stdin.isatty():  # drop keys typed before the prompt was visible, so a stale "y" can't approve unseen
         termios.tcflush(sys.stdin, termios.TCIFLUSH)
-    return input("  Allow? [y/N] ").strip().lower() == "y"  # readline owns the prompt, or a backspace erases it
+    answer = input("  Allow? [y/N/a = yes, always this session] ").strip().lower()  # readline owns the prompt, or a backspace erases it
+    if answer == "a" and key:
+        OK.add(key)
+    return answer in ("y", "a")
 
 
 def read_file(path):
@@ -294,14 +320,14 @@ def write_file(path, content):
     # shown in full, with the full path, because the person approves it
     print(DIM + "\n".join(f"    {vis(l)}" for l in lines) + OFF)
     print(f"  {len(lines)} lines → {vis(str(p))}" + (f"  {YELLOW}overwrites existing file{OFF}" if p.exists() else ""))
-    if not allowed(write_risk(p) if AUTO else None):
+    if not allowed(write_risk(p) if AUTO else None, ("write", str(p.resolve()))):
         return "The person declined this write."
     p.write_bytes(content.encode())  # encode first: a failure must not truncate the old file
     return f"wrote {len(lines)} lines"
 
 
 def run(command):
-    if not allowed(command_risk(command) if AUTO else None):
+    if not allowed(command_risk(command) if AUTO else None, command):
         return "The person declined this command."
     # own process group and no stdin: a timeout or ctrl-c kills the whole tree, and nothing eats the person's keys
     p = subprocess.Popen(command, shell=True, executable="/bin/zsh", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -411,7 +437,7 @@ def start_mcp():
 def mcp_call(name, args):
     p, tool_name, read_only = MCP[name]
     # auto mode trusts a server's own "read-only" label, since the person chose to install it; everything else asks
-    if not allowed("" if AUTO and read_only else None):
+    if not allowed("" if AUTO and read_only else None, ("mcp", name)):  # "a" covers this tool with any arguments
         return "The person declined this call."
     r = rpc(p, "tools/call", {"name": tool_name, "arguments": args})
     text = "\n".join(c.get("text") or f"[{c.get('type')} result, not shown]" for c in r.get("content", []))
@@ -805,6 +831,18 @@ def main():
         elif cmd == "/auto":
             AUTO = not AUTO
             print(f"{DIM}  ⎿ auto mode {'on: safe actions run without asking, risky ones still ask' if AUTO else 'off: every write and command asks'}{OFF}\n")
+        elif cmd in ("/allow", "/deny"):  # no pattern lists this folder's rules; a pattern already saved is removed
+            try:
+                saved = json.loads(RULES.read_text())
+            except (OSError, ValueError):
+                saved = {}
+            if pat := arg.strip():
+                mine = saved.setdefault(str(Path.cwd().resolve()), {}).setdefault(cmd[1:], [])
+                mine.remove(pat) if pat in mine else mine.append(pat)
+                RULES.write_text(json.dumps(saved, indent=1))
+            allow, deny = rules(saved)
+            print(f"{DIM}  ⎿ auto mode here runs without asking: {vis(', '.join(allow)) or 'only what the guard clears'}\n"
+                  f"    always asks: {vis(', '.join(deny)) or 'only the built-in list'}{OFF}\n")
         elif cmd == "/new":
             del messages[1:]
             STATS["tokens"] = 0
@@ -828,7 +866,7 @@ def main():
                 messages[0]["content"] = system_prompt()  # so it applies from the next message, not the next session
             else:
                 print(f"{DIM}{ME.read_text() if ME.exists() else '(nothing yet)'}{OFF}")
-        if not text or cmd in ("/think", "/thoughts", "/auto", "/new", "/model", "/mem", "/mcp", "/cd"):
+        if not text or cmd in ("/think", "/thoughts", "/auto", "/allow", "/deny", "/new", "/model", "/mem", "/mcp", "/cd"):
             if one_shot:
                 return
             continue
@@ -928,8 +966,25 @@ def selftest():
         raise OSError("server down")
     complete = down
     assert "unavailable" in command_risk("ls")
+    complete = lambda *a: "ASK: unsure"
+    global RULES, OK
+    real_rules = RULES
+    with tempfile.TemporaryDirectory() as d:  # rules apply in their folder and below it, nowhere else
+        RULES = Path(d) / "rules.json"
+        RULES.write_text(json.dumps({os.getcwd(): {"allow": ["swift build*", "git push"], "deny": ["ls -la"]}, "/nowhere": {"allow": ["*"]}}))
+        assert command_risk("swift build -c release") == "" and command_risk("git push") == ""  # the person's own rule beats HARD
+        assert command_risk("swift build; rm -rf ~") and command_risk("swift build > /etc/hosts") and command_risk("swift test")
+        complete = lambda *a: "SAFE"
+        assert "ls -la" in command_risk("ls -la") and command_risk("ls") == ""  # deny asks even when the guard says safe
+        assert write_risk(RULES) and command_risk("cat rules.json")
+        RULES.write_text("{broken")
+        assert rules() == ([], [])
+    RULES = real_rules
     complete = real
     assert allowed("") is True
+    OK.add("make test")  # answered "a" earlier: not asked again, and only for that exact action
+    assert allowed(None, "make test") is True and "make" not in OK
+    OK.clear()
     home, start = Path.home(), os.getcwd()
     os.chdir(home)
     assert write_risk(home / "notes.txt")  # the home folder is not a project

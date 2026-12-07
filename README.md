@@ -10,7 +10,7 @@ It is one Python file with no dependencies beyond the standard library.
 │   local · private · Frontier                                 │
 │   ~/code/my-project                                          │
 ╰──────────────────────────────────────────────────────────────╯
-  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /cd · /new · ctrl-d
+  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /cd · /new · ctrl-d
 ```
 
 ## What you need
@@ -71,6 +71,8 @@ These are third-party models with their own licences and behaviour. Five are abl
 | `/think` | Turn deep thinking on or off. Off is much faster. |
 | ctrl-t or `/thoughts` | Show or hide the model's thinking. |
 | `/auto` | Auto mode: safe actions run without asking, risky ones still ask. |
+| `/allow pattern` | In auto mode, run matching commands in this folder without asking, e.g. `/allow swift build*`. Repeat it to remove the rule; no pattern lists the rules. |
+| `/deny pattern` | In auto mode, always ask about matching commands in this folder, e.g. `/deny git commit*`. |
 | `/mem <text>` | Save a fact to permanent memory. `/mem` alone prints it. |
 | `/mcp` | List the tools that came from MCP servers. |
 | `/cd <folder>` | Change the folder yay works in, like the shell's `cd`. `/cd` alone goes to your home folder. The banner is drawn again with the new folder. |
@@ -90,7 +92,7 @@ These are third-party models with their own licences and behaviour. Five are abl
 
 ## How it behaves
 
-- **It asks before acting.** Every file write and shell command is shown in full and needs a `y`. In auto mode a guard (the loaded model, plus a fixed list of commands that always ask, such as `rm`, `sudo`, `curl` and `git push`) lets safe actions through. The guard is a model and can be wrong.
+- **It asks before acting.** Every file write and shell command is shown in full and needs a `y`. In auto mode a guard (the loaded model, plus a fixed list of commands that always ask, such as `rm`, `sudo`, `curl` and `git push`) lets safe actions through. The guard is a model and can be wrong. Answering `a` instead of `y` approves that exact action for the rest of the session. `/allow` and `/deny` rules are kept in `rules.json` beside `yay.py`, not in the project, so a cloned repository cannot approve its own commands; an allow rule only covers a single plain command (no `;`, `|`, `&`, `$` or redirects).
 - **Roles.** `roles.md` tells each brain what its job is. Edit it freely; it is reread on every message.
 - **Memory.** yay keeps what it learns about you in `me.md`, next to `yay.py`. The file is created the first time something is saved and is listed in `.gitignore` so it is never committed.
 - **Images.** Put an image's path in your message (dragging the file into the terminal does this) and a brain that reads images gets the picture.
