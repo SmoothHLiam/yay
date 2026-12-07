@@ -786,7 +786,8 @@ def main():
         elif cmd == "/cd":  # like the shell's cd: no argument goes home; the model is told the new folder on the next message
             try:
                 os.chdir(Path(arg.strip().replace("\\ ", " ") or "~").expanduser())
-                print(f"{DIM}  ⎿ now in {vis(os.getcwd())}{OFF}\n")
+                # the banner at the top of the chat can't be redrawn in place, so a fresh one shows the new folder
+                banner() if TTY else print(f"  ⎿ now in {vis(os.getcwd())}\n")
             except OSError as e:
                 print(f"{DIM}  ⎿ {vis(str(e))}; still in {vis(os.getcwd())}{OFF}\n")
         elif cmd == "/mcp":
