@@ -10,7 +10,7 @@ It is one Python file with no dependencies beyond the standard library.
 │   local · private · Frontier                                 │
 │   ~/code/my-project                                          │
 ╰──────────────────────────────────────────────────────────────╯
-  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /new · ctrl-d
+  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /cd · /new · ctrl-d
 ```
 
 ## What you need
@@ -71,6 +71,7 @@ These are third-party models with their own licences and behaviour. Four are abl
 | `/auto` | Auto mode: safe actions run without asking, risky ones still ask. |
 | `/mem <text>` | Save a fact to permanent memory. `/mem` alone prints it. |
 | `/mcp` | List the tools that came from MCP servers. |
+| `/cd <folder>` | Change the folder yay works in, like the shell's `cd`. `/cd` alone goes to your home folder. |
 | `/new` | Start a fresh conversation. |
 | ctrl-c | Stop the current answer. |
 | ctrl-d | Quit. |

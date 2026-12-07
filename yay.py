@@ -87,7 +87,7 @@ def banner():
     print(f"{DIM}╭{'─' * (w + 2)}╮{OFF}")
     for code, text in ((BOLD, "◆ yay"), ("", f"  local · private · {NAME}"), (DIM, f"  {cwd}")):
         print(f"{DIM}│{OFF} {code}{text[:w].ljust(w)}{OFF} {DIM}│{OFF}")
-    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /new · ctrl-d{OFF}\n")
+    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /cd · /new · ctrl-d{OFF}\n")
 
 
 def ask(think):
@@ -783,6 +783,12 @@ def main():
                 pick_model(arg.strip())
             except (EOFError, KeyboardInterrupt):
                 print()
+        elif cmd == "/cd":  # like the shell's cd: no argument goes home; the model is told the new folder on the next message
+            try:
+                os.chdir(Path(arg.strip().replace("\\ ", " ") or "~").expanduser())
+                print(f"{DIM}  ⎿ now in {vis(os.getcwd())}{OFF}\n")
+            except OSError as e:
+                print(f"{DIM}  ⎿ {vis(str(e))}; still in {vis(os.getcwd())}{OFF}\n")
         elif cmd == "/mcp":
             print(f"{DIM}" + ("\n".join(f"  {vis(n)}" for n in MCP) or f"  no MCP tools; add servers to {MCP_JSON}") + f"{OFF}\n")
         elif cmd == "/mem":
@@ -791,7 +797,7 @@ def main():
                 messages[0]["content"] = system_prompt()  # so it applies from the next message, not the next session
             else:
                 print(f"{DIM}{ME.read_text() if ME.exists() else '(nothing yet)'}{OFF}")
-        if not text or cmd in ("/think", "/thoughts", "/auto", "/new", "/model", "/mem", "/mcp"):
+        if not text or cmd in ("/think", "/thoughts", "/auto", "/new", "/model", "/mem", "/mcp", "/cd"):
             if one_shot:
                 return
             continue
