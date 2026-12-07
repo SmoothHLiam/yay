@@ -18,7 +18,8 @@ MODELS = [
     ("Somnium", "gemma-4-12b-it-qat", 32768, "education specialist · Gemma 4 12B · ~33 tok/s, reads images"),
     ("Cyber", "attestor-44", 32768, "security specialist · Attestor 4.4 3B · ~65 tok/s, chat only (no tools)"),
     ("Cyber+", "ravenx-cyberagent-qwen36-35b-a3b-iq", 32768, "security agent with tools · RavenX 35B · ~70 tok/s, uses most of the memory"),
-    ("Frontier", "huihui-qwen36-35b-a3b-abliterated-i1", 32768, "the default all-rounder · Qwen3.6 35B · ~73 tok/s, uses most of the memory"),
+    ("Frontier", "huihui-qwen36-35b-a3b-abliterated-i1", 32768, "the default all-rounder · Qwen3.6 35B · ~85 tok/s, uses most of the memory"),
+    ("Frontier 2", "qwen4-35b-a3b-gsq-rco", 32768, "all-rounder that reads images · Qwen 4 35B · ~70 tok/s prose, ~95 code"),
 ]
 # Where each brain comes from, so one that isn't on this Mac yet is downloaded the first time it is picked:
 # "lms" (LM Studio's own catalog), or (Hugging Face repo, folder under ~/.lmstudio/models, [(file, bytes, sha256), ...]).
@@ -37,11 +38,25 @@ SOURCES = {
         ("RavenX-CyberAgent-35B-IQ3_M.gguf", 15440520384, "01dd8b18b03158e1b86b9550f57856979ddff882020bf6a9bc8d34b6d453e6d0")]),
     "Frontier": ("mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF", "mradermacher/Huihui-Qwen36-35B-A3B-abliterated-i1-GGUF", [
         ("Huihui-Qwen3.6-35B-A3B-abliterated.i1-IQ3_M.gguf", 15440520352, "12b069fc58ed416fcf25abbdf52b66d57b4004f5e2a11b46032dee6934f4ed25")]),
+    # Qwen 4 is two files: the model, and a lookup table that must sit beside it as part 2. A fourth field is the
+    # URL when a file comes from another repository or under another name (the smaller table is published by unsloth).
+    "Frontier 2": ("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", [
+        ("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15537914144, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
+        ("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf", 11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+         "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ1_M/Qwen4-35B-A3B-UD-IQ1_M-00002-of-00002.gguf"),
+        ("mmproj-Qwen4-35B-A3B-BF16.gguf", 902822048, "93d26db1c905ea7fe0635cd85ff7622c477b94dc5d6fbe3f9926a14ad123d69a")]),
 }
+# Brains yay starts itself with LM Studio's bundled llama-server on its own port, because LM Studio's loader refuses
+# them: it counts Qwen 4's lookup table as memory (28 GB), though the engine reads that table from disk as needed.
+# name -> (model file, vision file, extra engine flags)
+OWN = {"Frontier 2": ("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", "mmproj-Qwen4-35B-A3B-BF16.gguf", ["--spec-type", "draft-mtp"])}
+OWN_PORT = 1235
+STOP_OWN = ["pkill", "-f", f"llama-server.*--port {OWN_PORT}"]
 CHAT_ONLY = {"Cyber"}  # measured: these write tool-call-shaped text instead of real tool calls, so they get no tools
-VISION = {"Spark", "Sage", "Somnium"}  # measured: these can read images, so image files named in a message are sent along with it
-NAME, MODEL, CONTEXT, _ = MODELS[-1]  # the brain a cold start loads
-BASE = "http://127.0.0.1:1234/v1"
+VISION = {"Spark", "Sage", "Somnium", "Frontier 2"}  # measured: these can read images, so image files named in a message are sent along with it
+NAME, MODEL, CONTEXT, _ = next(m for m in MODELS if m[0] == "Frontier")  # the brain a cold start loads
+LMSTUDIO = "http://127.0.0.1:1234/v1"
+BASE = LMSTUDIO  # where requests go: LM Studio, or the port of a brain yay started itself (ensure_model decides)
 LMS = os.path.expanduser("~/.lmstudio/bin/lms")
 ROLES = HERE / "roles.md"  # each brain's job: "## Everyone" plus one "## Name" section per brain; edit it freely
 ME = HERE / "me.md"  # what yay knows about you; edit it freely, yay appends to it with `remember`
@@ -517,8 +532,8 @@ def fetch(name, key):
     else:
         dest = Path.home() / ".lmstudio/models" / src[1]
         dest.mkdir(parents=True, exist_ok=True)
-        for file, size, sha in src[2]:
-            download(f"https://huggingface.co/{src[0]}/resolve/main/{file}", dest / file, size, sha)
+        for file, size, sha, *url in src[2]:
+            download(url[0] if url else f"https://huggingface.co/{src[0]}/resolve/main/{file}", dest / file, size, sha)
     if key not in installed():
         # shortcut: yay expects LM Studio to name the model by its folder; if a future LM Studio names it differently,
         # look the key up by the file's path in `lms ls --json` instead
@@ -526,12 +541,51 @@ def fetch(name, key):
     print(f"{DIM}  ⎿ {name} downloaded and verified{OFF}")
 
 
+def start_own():
+    """Start an OWN brain on its own port and wait until it answers. It keeps running after yay exits, like a brain
+    loaded in LM Studio, and gives its memory back after an hour idle."""
+    engines = sorted(Path.home().glob(".lmstudio/extensions/backends/llama.cpp-mac-arm64-*/llama-server"),
+                     key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name.rsplit("-", 1)[-1])])
+    if not engines:
+        raise NoModel("LM Studio's llama.cpp engine was not found")
+    main, eyes, flags = OWN[NAME]
+    folder = Path.home() / ".lmstudio/models" / SOURCES[NAME][1]
+    subprocess.run([LMS, "unload", "yay"], capture_output=True)  # two big brains do not fit in memory together
+    p = subprocess.Popen([str(engines[-1]), "-m", str(folder / main), "--mmproj", str(folder / eyes), "-c", str(CONTEXT),
+                          "-ngl", "99", "-np", "1", "--port", str(OWN_PORT), "--alias", MODEL, "--jinja",
+                          "--sleep-idle-seconds", "3600", *flags], cwd=engines[-1].parent, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    spin = Spinner(f"Waking up {NAME}")
+    try:
+        for _ in range(180):
+            if p.poll() is not None:
+                raise OSError(f"{NAME}'s engine exited while loading (code {p.returncode})")
+            try:
+                if json.load(urllib.request.urlopen(f"http://127.0.0.1:{OWN_PORT}/health", timeout=2)).get("status") == "ok":
+                    return
+            except (OSError, ValueError):
+                pass
+            time.sleep(1)
+        p.kill()
+        raise OSError(f"{NAME} did not finish loading in 3 minutes")
+    finally:
+        spin.stop()
+
+
 def ensure_model():
     """Make sure a brain is loaded as "yay", and adopt whichever one is: a /model switch outlives the session that made it,
     and compaction is only right when CONTEXT is the window the server really has."""
-    global NAME, MODEL, CONTEXT
+    global NAME, MODEL, CONTEXT, BASE
+    own = f"http://127.0.0.1:{OWN_PORT}/v1"
+    try:  # a brain yay started itself is running: it announces its key as its model name
+        key = json.load(urllib.request.urlopen(own + "/models", timeout=2))["data"][0]["id"]
+        NAME, MODEL, CONTEXT, _ = next(m for m in MODELS if m[1] == key)
+        BASE = own
+        return
+    except (OSError, ValueError, LookupError, StopIteration):
+        BASE = LMSTUDIO
     try:
-        urllib.request.urlopen(BASE + "/models", timeout=3)
+        urllib.request.urlopen(LMSTUDIO + "/models", timeout=3)
     except OSError:
         subprocess.run([LMS, "server", "start"], check=True, capture_output=True)
     try:
@@ -544,6 +598,10 @@ def ensure_model():
         CONTEXT = mine[0].get("contextLength") or CONTEXT
         return
     fetch(NAME, MODEL)
+    if NAME in OWN:
+        start_own()
+        BASE = own
+        return
     spin = Spinner(f"Waking up {NAME}")
     try:  # --ttl: give the memory back after an hour idle
         subprocess.run([LMS, "load", MODEL, "--identifier", "yay", "-c", str(CONTEXT), "--gpu", "max", "--parallel", "1",
@@ -560,7 +618,7 @@ def pick_model(choice):
         have = installed()
         for i, (name, key, _, about) in enumerate(MODELS, 1):
             get = "" if key in have else f" {YELLOW}· not downloaded ({size_of(name)}){OFF}"
-            print(f"  {i}. {BOLD}{name:<8}{OFF}{GREEN}{' ✔' if name == NAME else '  '}{OFF} {DIM}{about}{OFF}{get}")
+            print(f"  {i}. {BOLD}{name:<10}{OFF}{GREEN}{' ✔' if name == NAME else '  '}{OFF} {DIM}{about}{OFF}{get}")
         choice = input(f"  1-{len(MODELS)} (enter keeps the current one): ").strip()
     match = [m for i, m in enumerate(MODELS, 1) if choice.lower() in (str(i), m[0].lower())]
     if match and match[0][0] != NAME:
@@ -570,6 +628,7 @@ def pick_model(choice):
             return print(f"{DIM}  ⎿ {e}; still using {NAME}{OFF}\n")
         NAME, MODEL, CONTEXT, _ = match[0]
         subprocess.run([LMS, "unload", "yay"], capture_output=True)  # free the memory; the next message loads the new one
+        subprocess.run(STOP_OWN, capture_output=True)
         STATS["tps"] = 0.0  # the token count stays: the conversation carries over
     print(f"{DIM}  ⎿ using {NAME}{OFF}\n")
 
@@ -780,7 +839,8 @@ def selftest():
     assert s.code and strip(s.style("**kept** in code")) == "**kept** in code"
     s.style("```")
     assert not s.code
-    global NAME, MODEL, CONTEXT, LMS, complete, installed
+    global NAME, MODEL, CONTEXT, LMS, complete, installed, STOP_OWN
+    STOP_OWN = ["true"]  # the test must not stop a brain the person has running
     was, LMS = (NAME, MODEL, CONTEXT), "true"  # `true` stands in for lms so the test unloads nothing
     assert installed() == set() and set(SOURCES) == {m[0] for m in MODELS}  # every brain has somewhere to come from
     try:  # a brain that is not on this Mac asks before downloading; here stdin says no (or is closed)

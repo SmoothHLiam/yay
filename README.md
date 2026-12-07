@@ -43,20 +43,23 @@ The repository contains no model files. The first time you pick a brain that isn
 
 `/model` shows the list and marks what you don't have yet:
 
-| # | Brain | Model | Download | Good for |
-|---|---|---|---|---|
-| 1 | Spark | Qwen3.5 9B | about 6 GB | Quick questions and small edits. Reads images |
-| 2 | Sage | Huihui Qwen3.8 27B (abliterated) | 14.3 GB | Careful work on hard problems. Reads images |
-| 3 | Somnium | Google Gemma 4 12B | 7.2 GB | Teaching and explaining. Reads images |
-| 4 | Cyber | Attestor 4.4 3B (abliterated) | 3.3 GB | Security questions on pasted code and logs. Chat only, no tools |
-| 5 | Cyber+ | RavenX CyberAgent 35B (abliterated) | 15.4 GB | Hands-on security work with tools |
-| 6 | Frontier | Huihui Qwen3.6 35B-A3B (abliterated) | 15.4 GB | The default all-rounder |
+| # | Brain | Model | Abliterated | Download | Good for |
+|---|---|---|---|---|---|
+| 1 | Spark | Qwen3.5 9B | No | about 6 GB | Quick questions and small edits. Reads images |
+| 2 | Sage | Huihui Qwen3.8 27B | Yes | 14.3 GB | Careful work on hard problems. Reads images |
+| 3 | Somnium | Google Gemma 4 12B | No | 7.2 GB | Teaching and explaining. Reads images |
+| 4 | Cyber | Attestor 4.4 3B | Yes | 3.3 GB | Security questions on pasted code and logs. Chat only, no tools |
+| 5 | Cyber+ | RavenX CyberAgent 35B | Yes | 15.4 GB | Hands-on security work with tools |
+| 6 | Frontier | Huihui Qwen3.6 35B-A3B | Yes | 15.4 GB | The default all-rounder |
+| 7 | Frontier 2 | Qwen 4 35B-A3B | No | 28.0 GB | An all-rounder that also reads images |
 
 A fresh start tries to load Frontier. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium or Cyber with `/model` instead.
 
+Frontier 2 is started by yay itself with LM Studio's bundled `llama-server` on port 1235, because LM Studio's loader refuses Qwen 4 on a 24 GB Mac (it counts the model's on-disk lookup table as memory). It keeps running until you switch brains or it has been idle for an hour.
+
 Spark comes from LM Studio's own catalog (`lms get`); the others come from the Hugging Face repositories listed in the `SOURCES` table near the top of `yay.py`.
 
-These are third-party models with their own licences and behaviour. Several are abliterated, meaning their built-in refusals were removed, and the two security brains are meant for systems you own or are authorised to test.
+These are third-party models with their own licences and behaviour. Four are abliterated, meaning their built-in refusals were removed: Sage, Cyber, Cyber+ and Frontier. The other three, Spark, Somnium and Frontier 2, are the stock models with their normal refusals. The two security brains are meant for systems you own or are authorised to test.
 
 ## Commands
 
@@ -84,7 +87,7 @@ These are third-party models with their own licences and behaviour. Several are 
 
 ## Adding or changing a brain
 
-Add a line to `MODELS` in `yay.py` (name, LM Studio key from `lms ls`, context size, description), a matching entry in `SOURCES` so it can be downloaded, and a `## Name` section in `roles.md`. Add the name to `VISION` if it reads images, or to `CHAT_ONLY` if it cannot make tool calls. Then run `yay --selftest`.
+Add a line to `MODELS` in `yay.py` (name, LM Studio key from `lms ls`, context size, description), a matching entry in `SOURCES` so it can be downloaded, and a `## Name` section in `roles.md`. Add the name to `VISION` if it reads images, to `OWN` if LM Studio refuses to load it and yay should start the engine itself, or to `CHAT_ONLY` if it cannot make tool calls. Then run `yay --selftest`.
 
 ## Limits
 
