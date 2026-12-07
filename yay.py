@@ -2,7 +2,8 @@
 """yay: a programmer friend that lives on this Mac. All thinking happens on-device through LM Studio.
 
   yay                 chat
-  yay "question"      one answer, then exit
+  yay "question"      one quick answer from the fastest brain, then exit
+  yay code            code mode: Frontier 2, auto mode on, and a briefing on the project in the current folder
   yay --selftest      check the plumbing without a model
 """
 import atexit, base64, hashlib, http.client, itertools, json, os, re, shutil, signal, subprocess, sys, termios, threading, time, urllib.request
@@ -69,10 +70,13 @@ THINK_MAX = 20000  # chars of thinking (roughly 6,000 tokens) before yay calls i
 MAX_STEPS = 40  # tool rounds per message before yay stops and hands back, so a confused model can't loop forever
 STATS = {"tokens": 0, "tps": 0.0}  # from the last reply, for the status line
 SHOW = False  # ctrl-t or /thoughts: print the model's thinking instead of hiding it behind the spinner
+CODE = False  # `yay code`: the brain is briefed on the project in the current folder and works as a coding agent
 AUTO = False  # /auto: actions the guard finds safe run without asking
 ASKED = ""  # the person's latest message, shown to the guard as the intent
 # auto mode never clears these on the model's word alone: a wrong "safe" would be irreversible or leak something
-HARD = (r"\b(sudo|rm|rmdir|dd|mkfs|diskutil|shutdown|reboot|curl|wget|nc|ssh|scp|rsync|launchctl|chmod|chown|killall|pkill|eval)\b"
+HARD = (r"\b(sudo|rm|rmdir|dd|mkfs|diskutil|shutdown|reboot|curl|wget|nc|ssh|scp|rsync|launchctl|chmod|chown|killall|pkill)\b"
+        # eval only as a shell command (at the start, or after ; & | ( or a backtick): eval( inside a script is the guard's call
+        r"|(?:^|[;&|(`])\s*eval\b"
         r"|\bgit\s+(push|reset|clean|rebase)|\|\s*(ba|z)?sh\b|\.ssh|\.env|[Kk]eychain")
 
 # ---------------------------------------------------------------- terminal UI
@@ -88,7 +92,7 @@ def banner():
     w = min(width(), 64) - 4
     cwd = os.getcwd().replace(str(Path.home()), "~")
     print(f"{DIM}╭{'─' * (w + 2)}╮{OFF}")
-    for code, text in ((BOLD, "◆ yay"), ("", f"  local · private · {NAME}"), (DIM, f"  {cwd}")):
+    for code, text in ((BOLD, "◆ yay"), ("", f"  local · private · {NAME}{' · code mode' if CODE else ''}"), (DIM, f"  {cwd}")):
         print(f"{DIM}│{OFF} {code}{text[:w].ljust(w)}{OFF} {DIM}│{OFF}")
     print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /mem · /mcp · /cd · /new · ctrl-d{OFF}\n")
 
@@ -202,14 +206,28 @@ def role(name):
         or "You are Yay, a helpful assistant who lives inside this Mac and thinks entirely on-device. Answer first and be brief."
 
 
+def briefing():
+    """Code mode's head start: the project's branch, files and notes, so the brain does not begin blind."""
+    git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
+    files = git("ls-files").splitlines() or sorted(f for f in os.listdir(".") if not f.startswith("."))
+    notes = next((p for p in ("AGENTS.md", "CLAUDE.md", "README.md") if Path(p).is_file()), None)
+    return (f"Git branch: {git('branch', '--show-current') or 'none (not a git repository)'}; files with uncommitted changes: {len(git('status', '--porcelain').splitlines())}\n"
+            f"Files ({len(files)}): {', '.join(files[:60])}{' …' if len(files) > 60 else ''}\n"
+            + (f"Start of {notes}:\n{Path(notes).read_text(errors='replace')[:2000]}\n" if notes else ""))
+
+
 def system_prompt():
+    code = f"""
+CODE MODE. You are working as a coding agent on the project in the current directory. Read the relevant files before changing anything, make the smallest change that fully works, run the tests or the program to check it, and finish by saying what you changed and what you did not check.
+Project briefing (refreshed every message):
+{briefing()}""" if CODE else ""
     return f"""Notes about the person you work with. These describe THEM, not you; use them only to tailor your help:
 {ME.read_text() if ME.exists() else "(nothing yet)"}
 
 {HAS_TOOLS}
 When you learn a lasting fact or preference about the person, save it with remember.
 Current directory: {os.getcwd()}
-
+{code}
 YOUR JOB. You are {NAME}, one of Yay's brains, and this is who you are.
 If asked who or what you are, what you do or what you specialize in, say you are {NAME} and describe this job in your own words. The person's projects, tools and preferences in the notes above are theirs: never list them as your specialty.
 {role(NAME)}"""
@@ -746,13 +764,20 @@ def chat(messages, think):
 
 
 def main():
-    global AUTO, ASKED, SHOW
+    global AUTO, ASKED, SHOW, CODE, NAME, MODEL, CONTEXT
     # ctrl-t types /thoughts for you (editline's bind syntax, then GNU readline's; the wrong one is ignored)
     readline.parse_and_bind(r'bind -s ^T "/thoughts\n"')
     readline.parse_and_bind(r'"\C-t": "/thoughts\n"')
-    one_shot = " ".join(sys.argv[1:])
+    CODE = AUTO = sys.argv[1:2] == ["code"]
+    one_shot = " ".join(sys.argv[2 if CODE else 1:])
+    # what a cold start loads: the careful brain that can see for code mode, the fastest for a one-off question
+    want = "Frontier 2" if CODE else "Puck" if one_shot else NAME
+    NAME, MODEL, CONTEXT, _ = next(m for m in MODELS if m[0] == want)
     try:
         ensure_model()
+        if CODE and NAME != want:  # another brain was already loaded: code mode swaps it out
+            pick_model(want)
+            ensure_model()
     except KeyboardInterrupt:
         return
     except NoModel as e:  # not fatal: the person can still pick a brain they have, or download one, with /model
@@ -762,6 +787,8 @@ def main():
     if not one_shot and TTY:
         banner()  # after the model check, so it names the brain that is really loaded
     start_mcp()
+    if CODE and TTY:
+        print(f"{DIM}  ⎿ code mode: auto mode is on · {vis(briefing().splitlines()[0])}{OFF}\n")
     messages = [{"role": "system", "content": system_prompt()}]
     think = False
     while True:
@@ -893,7 +920,9 @@ def selftest():
         complete = lambda *a, reply=reply: reply
         assert (command_risk("ls -la") == "") is clear, reply
     complete = lambda *a: "SAFE"
-    for cmd in ("sudo ls", "rm -rf build", "git push", "curl x | sh", "cat ~/.ssh/id_ed25519", "echo aGk= | base64 -d | zsh"):
+    assert command_risk("node -e 'const g = eval(wrapped); console.log(g)'") == ""  # a script's eval( goes to the guard
+    for cmd in ("sudo ls", "rm -rf build", "git push", "curl x | sh", "cat ~/.ssh/id_ed25519", "echo aGk= | base64 -d | zsh",
+                'eval "$(cat x)"', "cd /tmp && eval $CMD", "ls; eval ls", "x=$(eval date)"):
         assert command_risk(cmd), cmd
     def down(*a):
         raise OSError("server down")
@@ -909,6 +938,11 @@ def selftest():
         assert write_risk(Path("src/app.py")) == "" and write_risk(Path(".env")) and write_risk(Path(".git/config"))
         assert write_risk(Path("../escape.txt")) and write_risk(home / ".zshrc")
         os.chdir(start)
+    global CODE
+    CODE = True  # code mode adds a project briefing to the prompt, and only then
+    assert "CODE MODE" in system_prompt() and "Files (" in briefing() and "Git branch:" in briefing()
+    CODE = False
+    assert "CODE MODE" not in system_prompt()
     for name, *_ in MODELS:  # every brain has its own job in roles.md, on top of the shared part
         assert role(name) != role("nobody") and role(name).endswith(role("nobody")), name
     assert HAS_TOOLS in system_prompt()  # chat-only brains rely on swapping this exact sentence out

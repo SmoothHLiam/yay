@@ -33,7 +33,8 @@ Make sure `~/.local/bin` is on your `PATH`, then:
 
 ```
 yay                 chat
-yay "question"      one answer, then exit
+yay "question"      one quick answer from Puck, the fastest brain, then exit
+yay code            code mode (see below)
 yay --selftest      check the plumbing without a model
 ```
 
@@ -54,7 +55,7 @@ The repository contains no model files. The first time you pick a brain that isn
 | 7 | Frontier 2 | Qwen 4 35B-A3B | No | 28.0 GB | An all-rounder that also reads images |
 | 8 | Puck | Huihui LFM2.5 8B-A1B | Yes | 5.2 GB | The fastest brain (about 180 tok/s on an M5 Pro) for instant answers and simple commands; it knows the least |
 
-A fresh start tries to load Frontier. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium or Cyber with `/model` instead.
+A fresh `yay` tries to load Frontier, `yay "question"` loads Puck, and `yay code` loads Frontier 2. If a brain is already loaded, plain `yay` and `yay "question"` use that one. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium or Cyber with `/model` instead.
 
 Frontier 2 is started by yay itself with LM Studio's bundled `llama-server` on port 1235, because LM Studio's loader refuses Qwen 4 on a 24 GB Mac (it counts the model's on-disk lookup table as memory). It keeps running until you switch brains or it has been idle for an hour.
 
@@ -76,6 +77,16 @@ These are third-party models with their own licences and behaviour. Five are abl
 | `/new` | Start a fresh conversation. |
 | ctrl-c | Stop the current answer. |
 | ctrl-d | Quit. |
+
+## Code mode
+
+`yay code` starts yay as a coding agent for the project in the current folder:
+
+- **Frontier 2** is the brain (it is swapped in if another one is loaded).
+- **Auto mode is on**, so safe commands and writes inside the project run without asking; risky ones still ask.
+- **It starts briefed.** Every message carries the git branch, the number of files with uncommitted changes, the file list (first 60) and the start of `AGENTS.md`, `CLAUDE.md` or `README.md`, so it knows the project before it reads anything.
+
+`yay code "fix the failing test"` does one task in code mode and exits.
 
 ## How it behaves
 
