@@ -20,6 +20,7 @@ MODELS = [
     ("Cyber+", "ravenx-cyberagent-qwen36-35b-a3b-iq", 32768, "security agent with tools · RavenX 35B · ~70 tok/s, uses most of the memory"),
     ("Frontier", "huihui-qwen36-35b-a3b-abliterated-i1", 32768, "the default all-rounder · Qwen3.6 35B · ~85 tok/s, uses most of the memory"),
     ("Frontier 2", "qwen4-35b-a3b-gsq-rco", 32768, "all-rounder that reads images · Qwen 4 35B · ~70 tok/s prose, ~95 code"),
+    ("Puck", "huihui-lfm25-8b-a1b-abliterated-i1", 32768, "fastest, knows least · LFM2.5 8B-A1B · ~180 tok/s, thinks briefly first"),
 ]
 # Where each brain comes from, so one that isn't on this Mac yet is downloaded the first time it is picked:
 # "lms" (LM Studio's own catalog), or (Hugging Face repo, folder under ~/.lmstudio/models, [(file, bytes, sha256), ...]).
@@ -38,6 +39,8 @@ SOURCES = {
         ("RavenX-CyberAgent-35B-IQ3_M.gguf", 15440520384, "01dd8b18b03158e1b86b9550f57856979ddff882020bf6a9bc8d34b6d453e6d0")]),
     "Frontier": ("mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-i1-GGUF", "mradermacher/Huihui-Qwen36-35B-A3B-abliterated-i1-GGUF", [
         ("Huihui-Qwen3.6-35B-A3B-abliterated.i1-IQ3_M.gguf", 15440520352, "12b069fc58ed416fcf25abbdf52b66d57b4004f5e2a11b46032dee6934f4ed25")]),
+    "Puck": ("mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF", "mradermacher/Huihui-LFM25-8B-A1B-abliterated-i1-GGUF", [
+        ("Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf", 5155565664, "b080397900e7ff8c1dbd6b5f05a7810b0b6ad592927ad0e7b9c535a91c9e742c")]),
     # Qwen 4 is two files: the model, and a lookup table that must sit beside it as part 2. A fourth field is the
     # URL when a file comes from another repository or under another name (the smaller table is published by unsloth).
     "Frontier 2": ("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", [

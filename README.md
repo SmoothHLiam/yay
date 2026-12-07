@@ -52,6 +52,7 @@ The repository contains no model files. The first time you pick a brain that isn
 | 5 | Cyber+ | RavenX CyberAgent 35B | Yes | 15.4 GB | Hands-on security work with tools |
 | 6 | Frontier | Huihui Qwen3.6 35B-A3B | Yes | 15.4 GB | The default all-rounder |
 | 7 | Frontier 2 | Qwen 4 35B-A3B | No | 28.0 GB | An all-rounder that also reads images |
+| 8 | Puck | Huihui LFM2.5 8B-A1B | Yes | 5.2 GB | The fastest brain (about 180 tok/s on an M5 Pro) for instant answers and simple commands; it knows the least |
 
 A fresh start tries to load Frontier. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium or Cyber with `/model` instead.
 
@@ -59,7 +60,7 @@ Frontier 2 is started by yay itself with LM Studio's bundled `llama-server` on p
 
 Spark comes from LM Studio's own catalog (`lms get`); the others come from the Hugging Face repositories listed in the `SOURCES` table near the top of `yay.py`.
 
-These are third-party models with their own licences and behaviour. Four are abliterated, meaning their built-in refusals were removed: Sage, Cyber, Cyber+ and Frontier. The other three, Spark, Somnium and Frontier 2, are the stock models with their normal refusals. The two security brains are meant for systems you own or are authorised to test.
+These are third-party models with their own licences and behaviour. Five are abliterated, meaning their built-in refusals were removed: Sage, Cyber, Cyber+, Frontier and Puck. The other three, Spark, Somnium and Frontier 2, are the stock models with their normal refusals. The two security brains are meant for systems you own or are authorised to test.
 
 ## Commands
 
