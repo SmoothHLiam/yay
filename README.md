@@ -75,6 +75,8 @@ These are third-party models with their own licences and behaviour. Five are abl
 | `/deny pattern` | In auto mode, always ask about matching commands in this folder, e.g. `/deny git commit*`. |
 | `/mem <text>` | Save a fact to permanent memory. `/mem` alone prints it. |
 | `/mcp` | List the tools that came from MCP servers. |
+| `/mcp add name ...` | Add an MCP server and connect to it straight away: `/mcp add wiki https://mcp.deepwiki.com/mcp` for a remote one, `/mcp add blender uvx blender-mcp` for a local command. |
+| `/mcp remove name` | Remove a server and its tools. |
 | `/cd <folder>` | Change the folder yay works in, like the shell's `cd`. `/cd` alone goes to your home folder. The banner is drawn again with the new folder. |
 | `/new` | Start a fresh conversation. |
 | ctrl-c | Stop the current answer. |
@@ -102,7 +104,7 @@ Needs `brew install ffmpeg` for audio and `brew install webp` to write WebP.
 - **Roles.** `roles.md` tells each brain what its job is. Edit it freely; it is reread on every message.
 - **Memory.** yay keeps what it learns about you in `me.md`, next to `yay.py`. The file is created the first time something is saved and is listed in `.gitignore` so it is never committed.
 - **Images.** Put an image's path in your message (dragging the file into the terminal does this) and a brain that reads images gets the picture.
-- **MCP.** Servers listed in `~/.lmstudio/mcp.json` (the file LM Studio uses) are started and their tools offered to the model. Only local `command` servers are supported. Tool lists use context on every message, so add servers one at a time.
+- **MCP.** Servers listed in `~/.lmstudio/mcp.json` (the file LM Studio uses) are connected and their tools offered to the model. Both local servers (a `command`) and remote ones (a `url`, over streamable HTTP, as in llama.cpp's web UI) work; `/mcp add` saves one to that file. A remote server needing a token takes it from a `"headers"` object in the file; OAuth sign-in and SSE-only servers are not supported. A remote server is the one place anything leaves your Mac. Tool lists use context on every message, so add servers one at a time.
 - **Long chats.** At 85% of the context window the conversation is summarised and carries on.
 - **Thinking loops.** If a model's thinking repeats itself or runs away, yay cuts it off and answers without it.
 

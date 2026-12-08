@@ -6,7 +6,7 @@
   yay code            code mode: Frontier 2, auto mode on, and a briefing on the project in the current folder
   yay --selftest      check the plumbing without a model
 """
-import atexit, base64, fnmatch, hashlib, http.client, itertools, json, os, re, shutil, signal, subprocess, sys, termios, threading, time, urllib.request
+import atexit, base64, fnmatch, hashlib, http.client, itertools, json, os, re, shlex, shutil, signal, subprocess, sys, termios, threading, time, urllib.request
 import readline  # importing it gives input() arrow keys and history
 from pathlib import Path
 
@@ -421,7 +421,7 @@ TOOLS = [
 
 # ---------------------------------------------------------------- MCP
 MCP_JSON = Path.home() / ".lmstudio/mcp.json"  # the file LM Studio's own app reads, so a server is set up once for both
-MCP = {}  # tool name the model sees -> (server process, the server's own name for the tool, server says it only reads)
+MCP = {}  # tool name the model sees -> (server process or remote server's url and headers, the server's own name for the tool, server says it only reads)
 IDS = itertools.count(1)
 
 
@@ -430,6 +430,8 @@ def rpc(p, method, params=None, reply=True):
     msg = {"jsonrpc": "2.0", "method": method, "params": params or {}}
     if reply:
         msg["id"] = next(IDS)
+    if isinstance(p, dict):
+        return http_rpc(p, msg)
     p.stdin.write(json.dumps(msg) + "\n")
     p.stdin.flush()
     while reply:
@@ -447,8 +449,59 @@ def rpc(p, method, params=None, reply=True):
             return r.get("result") or {}
 
 
-def start_mcp():
-    """Start every server in mcp.json and add its tools to TOOLS. A server that fails is skipped with a note."""
+def http_rpc(server, msg):
+    """The same message to a remote MCP server: one POST per message (MCP's "streamable HTTP"), answered as JSON or as an event stream."""
+    req = urllib.request.Request(server["url"], json.dumps(msg).encode(), {
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", **server["headers"]})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        if sid := r.headers.get("Mcp-Session-Id"):  # the server's name for this conversation; it expects it back every time
+            server["headers"]["Mcp-Session-Id"] = sid
+        if "id" not in msg:
+            return None
+        # shortcut: each event's data is taken to be one line of JSON, which is what servers send; join data lines if one ever splits them
+        lines = (l[5:] for l in r if l.startswith(b"data:")) if r.headers.get_content_type() == "text/event-stream" else [r.read()]
+        for line in lines:
+            try:
+                a = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(a, dict) and a.get("id") == msg["id"] and "method" not in a:
+                if a.get("error"):
+                    raise OSError(f"MCP error: {a['error'].get('message')}")
+                return a.get("result") or {}
+    raise OSError("the MCP server sent no answer")
+
+
+def mcp_edit(action, rest):
+    """/mcp add NAME URL, /mcp add NAME COMMAND ARGS..., /mcp remove NAME: change mcp.json and apply it straight away."""
+    try:
+        name, *spec = shlex.split(rest)
+        saved = json.loads(MCP_JSON.read_text()) if MCP_JSON.exists() else {}
+        servers = saved.setdefault("mcpServers", {})
+    except (ValueError, AttributeError, OSError) as e:  # never rewrite a file we could not read: it is LM Studio's too
+        return f"nothing changed: {e}"
+    if action == "add" and not spec:
+        return "say what to add: /mcp add NAME https://server/mcp, or /mcp add NAME command and its arguments"
+    if action == "remove" and name not in servers:
+        return f"no server called {name}; you have: {', '.join(servers) or 'none'}"
+    prefix = re.sub(r"[^\w-]", "_", name + "__")  # drop its tools: the server is going, or being replaced
+    for full in [t for t in MCP if t.startswith(prefix)]:
+        if not isinstance(p := MCP.pop(full)[0], dict):
+            p.kill()
+    TOOLS[:] = [t for t in TOOLS if not t["function"]["name"].startswith(prefix)]
+    if action == "remove":
+        del servers[name]
+    else:
+        servers[name] = {"url": spec[0]} if re.match(r"https?://", spec[0]) else {"command": shutil.which(spec[0]) or spec[0], "args": spec[1:]}
+    MCP_JSON.parent.mkdir(parents=True, exist_ok=True)
+    MCP_JSON.write_text(json.dumps(saved, indent=2))
+    if action == "add":
+        start_mcp(name)
+    return f"{'added' if action == 'add' else 'removed'} {name} in {MCP_JSON}"
+
+
+def start_mcp(only=None):
+    """Start every server in mcp.json (or just the one named) and add its tools to TOOLS. A server that fails is skipped with a note."""
     try:
         servers = json.loads(MCP_JSON.read_text())["mcpServers"]
     except FileNotFoundError:
@@ -456,16 +509,19 @@ def start_mcp():
     except (ValueError, KeyError, TypeError) as e:
         return print(f"  mcp: could not read {MCP_JSON}: {e!r}", file=sys.stderr)
     for name, cfg in servers.items():
+        if only and name != only:
+            continue
         try:
-            # shortcut: only local servers (a command yay starts); remote "url" servers are skipped.
-            # Add streamable HTTP here if one is ever needed.
-            if "command" not in cfg:
-                raise OSError("remote (url) servers are not supported")
-            # own session and no stderr: ctrl-c stops the call, not the server, and its logs stay off the screen
-            p = subprocess.Popen([cfg["command"], *cfg.get("args", [])], env={**os.environ, **cfg.get("env", {})}, text=True,
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-            atexit.register(p.kill)
-            timer = threading.Timer(30, p.kill)  # a server that never answers must not hang startup
+            if "url" in cfg:  # a remote server, the kind llama.cpp's web UI adds by URL
+                # shortcut: fixed headers only (put a token in "headers" in mcp.json); servers that need an OAuth sign-in won't connect
+                p = {"url": cfg["url"], "headers": dict(cfg.get("headers") or {})}
+                timer = threading.Timer(0, lambda: None)  # http_rpc has its own timeout
+            else:
+                # own session and no stderr: ctrl-c stops the call, not the server, and its logs stay off the screen
+                p = subprocess.Popen([cfg["command"], *cfg.get("args", [])], env={**os.environ, **cfg.get("env", {})}, text=True,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+                atexit.register(p.kill)
+                timer = threading.Timer(30, p.kill)  # a server that never answers must not hang startup
             timer.start()
             try:
                 rpc(p, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "yay", "version": "1"}})
@@ -480,7 +536,7 @@ def start_mcp():
                                                                 "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
             if TTY:
                 print(f"{DIM}  ⎿ mcp: {vis(name)} · {len(tools)} tools{OFF}")
-        except (OSError, KeyError, TypeError, AttributeError) as e:
+        except (OSError, KeyError, TypeError, AttributeError, http.client.HTTPException) as e:
             print(f"  mcp: {name} skipped: {e}", file=sys.stderr)
 
 
@@ -909,7 +965,10 @@ def main():
             except OSError as e:
                 print(f"{DIM}  ⎿ {vis(str(e))}; still in {vis(os.getcwd())}{OFF}\n")
         elif cmd == "/mcp":
-            print(f"{DIM}" + ("\n".join(f"  {vis(n)}" for n in MCP) or f"  no MCP tools; add servers to {MCP_JSON}") + f"{OFF}\n")
+            action, _, rest = arg.strip().partition(" ")
+            if action in ("add", "remove") and rest.strip():
+                print(f"{DIM}  ⎿ {vis(mcp_edit(action, rest))}{OFF}")
+            print(f"{DIM}" + ("\n".join(f"  {vis(n)}" for n in MCP) or "  no MCP tools; add a server with /mcp add NAME https://server/mcp or /mcp add NAME command") + f"{OFF}\n")
         elif cmd == "/mem":
             if arg.strip():
                 print(f"{DIM}  ⎿ {vis(remember(arg))} (in {ME}){OFF}\n")
@@ -1091,12 +1150,48 @@ for line in sys.stdin:
         print("log noise")
         print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 """
-    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
-        json.dump({"mcpServers": {"fake": {"command": sys.executable, "args": ["-c", fake]}, "far": {"url": "http://x"},
-                                  "gone": {"command": "/nonexistent"}}}, f)
-        f.flush()
-        real_json, MCP_JSON, n = MCP_JSON, Path(f.name), len(TOOLS)
-        start_mcp()  # "far" and "gone" are skipped with a note, "fake" loads
+    import http.server
+    class Remote(http.server.BaseHTTPRequestHandler):  # a remote server: plain JSON, except tool calls come back as an event stream
+        def do_POST(self):
+            m = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            ok = m["method"] == "initialize" or (self.headers["Mcp-Session-Id"] == "s1" and (self.headers["X-Key"] == "k" or m["method"] != "tools/call"))
+            r = {"initialize": {}, "tools/list": {"tools": [{"name": "double"}]}}.get(m["method"], {"content": [{"type": "text", "text": str(m["params"].get("arguments", {}).get("a", 0) * 2)}]})
+            body = json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "result": r} if ok else {"jsonrpc": "2.0", "id": m.get("id"), "error": {"message": "no session"}})
+            stream = m["method"] == "tools/call"
+            body = (f"event: message\ndata: {{\"method\": \"notifications/progress\"}}\n\ndata: {body}\n\n" if stream else body).encode()
+            self.send_response(200 if "id" in m else 202)
+            self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+            self.send_header("Mcp-Session-Id", "s1")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        log_message = lambda *a: None
+    web = http.server.HTTPServer(("127.0.0.1", 0), Remote)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as d:
+        real_json, MCP_JSON, n = MCP_JSON, Path(d) / "mcp.json", len(TOOLS)
+        MCP_JSON.write_text(json.dumps({"mcpServers": {"fake": {"command": sys.executable, "args": ["-c", fake]}, "far": {"url": "http://127.0.0.1:1/mcp"},
+                                                       "web": {"url": f"http://127.0.0.1:{web.server_port}/mcp", "headers": {"X-Key": "k"}},
+                                                       "gone": {"command": "/nonexistent"}}}))
+        start_mcp()  # "far" and "gone" are skipped with a note; "fake" (local) and "web" (remote) load
+        assert list(MCP) == ["fake__add_one", "web__double"] and len(TOOLS) == n + 2, MCP
+        globals()["allowed"] = lambda *a: True
+        assert call_tool({"function": {"name": "web__double", "arguments": '{"a": 21}'}}) == "42"
+        globals()["allowed"] = real_allowed
+        # /mcp remove and /mcp add: the file and the live tool list change together, and other servers are left alone
+        assert "removed" in mcp_edit("remove", "web") and "web__double" not in MCP and "web" not in MCP_JSON.read_text() and "fake" in MCP_JSON.read_text()
+        assert "no server" in mcp_edit("remove", "web") and "say what" in mcp_edit("add", "x") and "nothing changed" in mcp_edit("add", "'x")
+        assert "added" in mcp_edit("add", f"web2 http://127.0.0.1:{web.server_port}/mcp") and "web2__double" in MCP
+        globals()["allowed"] = lambda *a: True
+        assert "no session" in call_tool({"function": {"name": "web2__double", "arguments": '{"a": 1}'}})  # no X-Key header: the server's refusal comes back as an error
+        globals()["allowed"] = real_allowed
+        assert json.loads(MCP_JSON.read_text())["mcpServers"]["web2"] == {"url": f"http://127.0.0.1:{web.server_port}/mcp"}
+        mcp_edit("add", "echo echo hi there")  # a command is saved with its full path and arguments (echo is no MCP server, so it is skipped)
+        assert json.loads(MCP_JSON.read_text())["mcpServers"]["echo"] == {"command": shutil.which("echo"), "args": ["hi", "there"]}
+        mcp_edit("remove", "web2")
+        MCP_JSON.write_text("{broken")
+        assert "nothing changed" in mcp_edit("add", "y http://x") and MCP_JSON.read_text() == "{broken"
+    web.shutdown()
     assert list(MCP) == ["fake__add_one"] and len(TOOLS) == n + 1, MCP
     AUTO = True  # read-only tool + auto mode: runs without asking
     assert call_tool({"function": {"name": "fake__add_one", "arguments": '{"a": 41}'}}) == "42"
