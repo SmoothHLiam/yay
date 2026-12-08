@@ -80,6 +80,12 @@ These are third-party models with their own licences and behaviour. Five are abl
 | ctrl-c | Stop the current answer. |
 | ctrl-d | Quit. |
 
+## Converting files
+
+Ask it to convert a file ("convert 'drum loop.aif' to wav", "make a jpg from cover.psd") and it calls its `convert` tool. Audio goes between wav, mp3, aiff, flac, ogg, opus, m4a and aac, using `ffmpeg`. Images go between png, jpg, webp, gif, bmp, tiff, ico, heic, avif and psd, using `sips`, which ships with macOS (plus `cwebp` to write WebP); a layered `.psd` comes out flattened. The new file is saved beside the original, which is never changed or overwritten. With no format named: wav becomes mp3, other audio becomes wav, png becomes jpg, other images and `.psd` become png.
+
+Needs `brew install ffmpeg` for audio and `brew install webp` to write WebP.
+
 ## Code mode
 
 `yay code` starts yay as a coding agent for the project in the current folder:

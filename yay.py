@@ -351,8 +351,53 @@ def remember(fact):
     return f"saved: {fact}"
 
 
-FUNCS = {"read_file": read_file, "write_file": write_file, "run": run, "remember": remember}
-LABEL = {"read_file": "Read", "write_file": "Write", "run": "Bash", "remember": "Remember"}
+AUDIO = {"wav", "mp3", "aif", "aiff", "flac", "ogg", "opus", "m4a", "aac", "wma", "caf"}
+IMAGE = {"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "ico", "heic", "heif", "avif", "psd"}
+QUALITY = {"mp3": ["-q:a", "2"], "m4a": ["-b:a", "256k"], "aac": ["-b:a", "256k"]}  # ffmpeg's defaults for these are audibly low
+
+
+def convert(path, format=""):
+    """One audio, image or Photoshop file to another format. The new file goes beside the original, which is never touched."""
+    src = Path(path.replace("\\ ", " ")).expanduser().resolve()  # absolute, so the reply names the new file in full
+    ext, to = src.suffix.lower().lstrip("."), format.lower().strip(". ")
+    kind = AUDIO if ext in AUDIO else IMAGE if ext in IMAGE else set()
+    to = to or ("mp3" if ext == "wav" else "wav" if kind is AUDIO else "jpg" if ext == "png" else "png")
+    dst = src.with_suffix("." + to)
+    if not src.is_file():
+        return f"error: no file at {src}"
+    if to not in kind - {"wma", "caf", "heif"}:
+        return f"error: can't turn .{ext} into .{to}. Audio goes to wav, mp3, aiff, flac, ogg, opus, m4a or aac; images and .psd go to png, jpg, webp, gif, bmp, tiff, ico, heic, avif or psd."
+    if dst.exists():
+        return f"error: {dst} already exists and was not overwritten"
+    print(f"  {vis(str(src))} → {vis(str(dst))}")
+    if not allowed(write_risk(dst) if AUTO else None):
+        return "The person declined this conversion."
+    if kind is AUDIO:
+        steps = [["ffmpeg", "-n", "-v", "error", "-i", str(src), "-vn", *QUALITY.get(to, []), str(dst)]]
+    else:  # sips ships with macOS and reads every format above, layered .psd included (flattened); it just can't write webp
+        fmt = {"jpg": "jpeg", "tif": "tiff"}.get(to, to)
+        tmp = dst.with_suffix(".yay-tmp.png")
+        steps = [["sips", "-s", "format", fmt, str(src), "--out", str(dst)]] if to != "webp" else \
+                [["sips", "-s", "format", "png", str(src), "--out", str(tmp)], ["cwebp", "-quiet", str(tmp), "-o", str(dst)]]
+    try:
+        for step in steps:
+            r = subprocess.run(step, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+            if r.returncode:
+                dst.unlink(missing_ok=True)  # a half-written file would pass for a finished one
+                return f"error: {step[0]} failed: {(r.stderr or r.stdout).strip()[-500:]}"
+    except FileNotFoundError as e:
+        return f"error: {e.filename} is not installed. Tell the person to run: brew install {'ffmpeg' if kind is AUDIO else 'webp'}"
+    except subprocess.TimeoutExpired:
+        dst.unlink(missing_ok=True)
+        return "error: timed out after 5 minutes"
+    finally:
+        if kind is IMAGE:
+            tmp.unlink(missing_ok=True)
+    return f"converted: {dst}" if dst.is_file() and dst.stat().st_size else "error: nothing was written"
+
+
+FUNCS = {"read_file": read_file, "write_file": write_file, "run": run, "remember": remember, "convert": convert}
+LABEL = {"read_file": "Read", "write_file": "Write", "run": "Bash", "remember": "Remember", "convert": "Convert"}
 
 
 def tool(name, description, **params):
@@ -366,6 +411,11 @@ TOOLS = [
     tool("write_file", "Create or overwrite a text file", path="absolute or ~ path", content="full new contents"),
     tool("run", "Run a zsh command on this Mac (ls, grep, git, tests...) and get its output", command="the command"),
     tool("remember", "Save a lasting fact or preference about the person", fact="one short sentence"),
+    tool("convert", "Convert an audio file, image or Photoshop .psd to another format. Use this, not `run`, whenever the person asks to convert, "
+         "change the format of, or make a png/jpg/mp3/wav/etc from a file. Call it straight away with what the person gave you: "
+         "never ask for a full path or a format first. The new file is saved beside the original.",
+         path="the file exactly as the person named it; a bare name like 'song.aif' is found in the current folder",
+         format="target extension such as png, jpg, webp, wav, mp3; empty string if the person named none, and a usual one is picked"),
 ]
 
 
@@ -898,6 +948,7 @@ def main():
 
 
 def selftest():
+    real_allowed, start_dir = allowed, os.getcwd()
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
         f.write("hi" * MAX_TOOL_OUT)
@@ -966,6 +1017,22 @@ def selftest():
         raise OSError("server down")
     complete = down
     assert "unavailable" in command_risk("ls")
+    with tempfile.TemporaryDirectory() as d:  # convert: sensible defaults, refuses nonsense, never overwrites
+        os.chdir(d)
+        Path("a.wav").write_bytes(b"x"); Path("a.psd").write_bytes(b"x"); Path("a.png").write_bytes(b"x")
+        assert "no file" in convert("missing.png", "jpg") and "can't turn" in convert("a.wav", "png") and "can't turn" in convert("a.psd", "mp3")
+        assert "can't turn" in convert("notes.txt", "pdf") or "no file" in convert("notes.txt", "pdf")
+        assert "already exists" in convert("a.psd", "") and "already exists" in convert("a.psd", ".PNG")  # psd defaults to png
+        if shutil.which("sips"):
+            subprocess.run(["sips", "-s", "format", "psd", "/System/Library/CoreServices/DefaultDesktop.heic", "--out", "b.psd"], capture_output=True)
+            if Path("b.psd").exists():
+                globals()["allowed"] = lambda *a: True
+                try:
+                    assert convert("b.psd", "jpg") == f"converted: {Path('b.jpg').resolve()}" and Path("b.jpg").read_bytes()[:2] == b"\xff\xd8"
+                    assert "failed" in convert("a.png", "gif") and not Path("a.gif").exists()  # a broken input leaves nothing behind
+                finally:
+                    globals()["allowed"] = real_allowed
+        os.chdir(start_dir)
     complete = lambda *a: "ASK: unsure"
     global RULES, OK
     real_rules = RULES
