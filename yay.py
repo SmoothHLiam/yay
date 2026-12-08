@@ -72,6 +72,8 @@ STATS = {"tokens": 0, "tps": 0.0}  # from the last reply, for the status line
 SHOW = False  # ctrl-t or /thoughts: print the model's thinking instead of hiding it behind the spinner
 CODE = False  # `yay code`: the brain is briefed on the project in the current folder and works as a coding agent
 AUTO = False  # /auto: actions the guard finds safe run without asking
+SEARCH = "https://mcp.exa.ai/mcp"  # the web search MCP server behind /search (Exa's, no key needed); "" turns /search off
+WEB = False  # true only while answering a /search message: the one time the search tools are offered and allowed to run
 ASKED = ""  # the person's latest message, shown to the guard as the intent
 OK = set()  # actions the person answered "a" to: not asked about again this session
 RULES = HERE / "rules.json"  # {folder: {"allow": [patterns], "deny": [patterns]}} for auto mode, written by /allow and /deny
@@ -96,7 +98,7 @@ def banner():
     print(f"{DIM}╭{'─' * (w + 2)}╮{OFF}")
     for code, text in ((BOLD, "◆ yay"), ("", f"  local · private · {NAME}{' · code mode' if CODE else ''}"), (DIM, f"  {cwd}")):
         print(f"{DIM}│{OFF} {code}{text[:w].ljust(w)}{OFF} {DIM}│{OFF}")
-    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /cd · /new · ctrl-d{OFF}\n")
+    print(f"{DIM}╰{'─' * (w + 2)}╯\n  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /search · /cd · /new · ctrl-d{OFF}\n")
 
 
 def ask(think):
@@ -452,7 +454,9 @@ def rpc(p, method, params=None, reply=True):
 def http_rpc(server, msg):
     """The same message to a remote MCP server: one POST per message (MCP's "streamable HTTP"), answered as JSON or as an event stream."""
     req = urllib.request.Request(server["url"], json.dumps(msg).encode(), {
-        "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", **server["headers"]})
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18",
+        "User-Agent": "yay/1",  # Python's default name gets a 403 from servers behind bot filters
+        **server["headers"]})
     with urllib.request.urlopen(req, timeout=120) as r:
         if sid := r.headers.get("Mcp-Session-Id"):  # the server's name for this conversation; it expects it back every time
             server["headers"]["Mcp-Session-Id"] = sid
@@ -500,10 +504,15 @@ def mcp_edit(action, rest):
     return f"{'added' if action == 'add' else 'removed'} {name} in {MCP_JSON}"
 
 
-def start_mcp(only=None):
-    """Start every server in mcp.json (or just the one named) and add its tools to TOOLS. A server that fails is skipped with a note."""
+def offered():
+    """The tools the model may use for this message: the web search ones only when the person typed /search."""
+    return TOOLS if WEB else [t for t in TOOLS if not t["function"]["name"].startswith("websearch__")]
+
+
+def start_mcp(only=None, servers=None):
+    """Start every server in mcp.json (or just the one named, or the ones given) and add its tools to TOOLS. A server that fails is skipped with a note."""
     try:
-        servers = json.loads(MCP_JSON.read_text())["mcpServers"]
+        servers = servers or json.loads(MCP_JSON.read_text())["mcpServers"]
     except FileNotFoundError:
         return
     except (ValueError, KeyError, TypeError) as e:
@@ -558,6 +567,8 @@ def call_tool(call):
         shown = vis(json.dumps(args) if name in MCP else str(args.get(key, next(iter(args.values()), ""))))
         # what the person approves (command, target path) is shown in full; other arguments are just labels
         print(f"{GREEN}⏺{OFF} {BOLD}{LABEL.get(name, name)}{OFF}({shown if key else shown[:70]})")
+        if name.startswith("websearch__") and not WEB:  # a model can name a tool it was not offered
+            raise PermissionError("web search only runs when the person starts their message with /search")
         out = mcp_call(name, args) if name in MCP else FUNCS[name](**args)
     except Exception as e:  # bad JSON, unknown tool, missing file: tell the model so it can correct itself
         out, failed = f"error: {e!r}", True
@@ -813,7 +824,7 @@ class Looping(Exception):
 
 
 def chat(messages, think):
-    body = {"model": "yay", "messages": messages, "tools": TOOLS, "stream": True, "temperature": 0.3,
+    body = {"model": "yay", "messages": messages, "tools": offered(), "stream": True, "temperature": 0.3,
             "stream_options": {"include_usage": True}}
     if think:
         # Qwen's own settings for thinking mode: near-greedy sampling makes thinking repeat itself forever
@@ -896,7 +907,7 @@ def chat(messages, think):
 
 
 def main():
-    global AUTO, ASKED, SHOW, CODE, NAME, MODEL, CONTEXT
+    global AUTO, ASKED, SHOW, CODE, NAME, MODEL, CONTEXT, WEB
     # ctrl-t types /thoughts for you (editline's bind syntax, then GNU readline's; the wrong one is ignored)
     readline.parse_and_bind(r'bind -s ^T "/thoughts\n"')
     readline.parse_and_bind(r'"\C-t": "/thoughts\n"')
@@ -929,6 +940,16 @@ def main():
         except (EOFError, KeyboardInterrupt):
             return
         cmd, _, arg = text.partition(" ")
+        WEB = False
+        if cmd == "/search":  # nothing is sent to the search server, not even a hello, until the first /search
+            if arg.strip() and SEARCH and not any(n.startswith("websearch__") for n in MCP):
+                start_mcp(servers={"websearch": {"url": SEARCH}})
+            WEB = any(n.startswith("websearch__") for n in MCP)
+            if not WEB or not arg.strip():
+                print(f"{DIM}  ⎿ {'usage: /search what to look up' if WEB or SEARCH else 'web search is turned off (SEARCH is empty in yay.py)'}{OFF}\n")
+                text = ""
+            else:
+                text = f"Search the web, then answer: {arg.strip()}"
         if cmd == "/think":
             think = not think
         elif cmd == "/thoughts":
@@ -1191,6 +1212,17 @@ for line in sys.stdin:
         mcp_edit("remove", "web2")
         MCP_JSON.write_text("{broken")
         assert "nothing changed" in mcp_edit("add", "y http://x") and MCP_JSON.read_text() == "{broken"
+        # /search's tools: loaded on demand, hidden from the model and refused unless this message is a /search
+        global WEB
+        start_mcp(servers={"websearch": {"url": f"http://127.0.0.1:{web.server_port}/mcp"}})
+        assert "websearch__double" in MCP and all("websearch" not in t["function"]["name"] for t in offered()) and len(offered()) == n + 1
+        assert "PermissionError" in call_tool({"function": {"name": "websearch__double", "arguments": '{"a": 2}'}})
+        WEB = True
+        globals()["allowed"] = lambda *a: True
+        assert len(offered()) == n + 2 and "no session" in call_tool({"function": {"name": "websearch__double", "arguments": '{"a": 2}'}})  # it reached the server
+        globals()["allowed"] = real_allowed
+        WEB = False
+        del MCP["websearch__double"]; TOOLS[:] = offered()
     web.shutdown()
     assert list(MCP) == ["fake__add_one"] and len(TOOLS) == n + 1, MCP
     AUTO = True  # read-only tool + auto mode: runs without asking

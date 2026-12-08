@@ -1,6 +1,6 @@
 # yay
 
-A small terminal assistant that runs entirely on your Mac. It chats, reads and writes files, runs shell commands, reads images, converts audio and image files and uses MCP servers, with every bit of thinking done on-device through [LM Studio](https://lmstudio.ai). Nothing is sent anywhere.
+A small terminal assistant that runs entirely on your Mac. It chats, reads and writes files, runs shell commands, reads images, converts audio and image files and uses MCP servers, with every bit of thinking done on-device through [LM Studio](https://lmstudio.ai). Nothing leaves your Mac unless you ask it to search the web with `/search` or add a remote MCP server yourself.
 
 It is one Python file with no dependencies beyond the standard library.
 
@@ -10,7 +10,7 @@ It is one Python file with no dependencies beyond the standard library.
 │   local · private · Frontier                                 │
 │   ~/code/my-project                                          │
 ╰──────────────────────────────────────────────────────────────╯
-  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /cd · /new · ctrl-d
+  /model · /think · ctrl-t show thinking · /auto · /allow · /deny · /mem · /mcp · /search · /cd · /new · ctrl-d
 ```
 
 ## What you need
@@ -74,6 +74,7 @@ These are third-party models with their own licences and behaviour. Five are abl
 | `/allow pattern` | In auto mode, run matching commands in this folder without asking, e.g. `/allow swift build*`. Repeat it to remove the rule; no pattern lists the rules. |
 | `/deny pattern` | In auto mode, always ask about matching commands in this folder, e.g. `/deny git commit*`. |
 | `/mem <text>` | Save a fact to permanent memory. `/mem` alone prints it. |
+| `/search <question>` | Answer this one message with web search. Without it, the brain is never offered the search tools and cannot run them. |
 | `/mcp` | List the tools that came from MCP servers. |
 | `/mcp add name ...` | Add an MCP server and connect to it straight away: `/mcp add wiki https://mcp.deepwiki.com/mcp` for a remote one, `/mcp add blender uvx blender-mcp` for a local command. |
 | `/mcp remove name` | Remove a server and its tools. |
@@ -87,6 +88,10 @@ These are third-party models with their own licences and behaviour. Five are abl
 Ask it to convert a file ("convert 'drum loop.aif' to wav", "make a jpg from cover.psd") and it calls its `convert` tool. Audio goes between wav, mp3, aiff, flac, ogg, opus, m4a and aac, using `ffmpeg`. Images go between png, jpg, webp, gif, bmp, tiff, ico, heic, avif and psd, using `sips`, which ships with macOS (plus `cwebp` to write WebP); a layered `.psd` comes out flattened. The new file is saved beside the original, which is never changed or overwritten. With no format named: wav becomes mp3, other audio becomes wav, png becomes jpg, other images and `.psd` become png.
 
 Needs `brew install ffmpeg` for audio and `brew install webp` to write WebP.
+
+## Web search
+
+Web search is off unless you ask for it. Start a message with `/search` and, for that message only, the brain gets two extra tools from Exa's hosted MCP server (`SEARCH` near the top of `yay.py`; no account or key): one to search and one to read a page. Each call still shows its query and asks `Allow?`. On any other message the tools are hidden from the model and refused if it names them anyway, and yay does not contact the server at all until the first `/search`. What a search sends (the query, and any page address it reads) goes to Exa; nothing else does. Set `SEARCH = ""` to remove the feature.
 
 ## Code mode
 
