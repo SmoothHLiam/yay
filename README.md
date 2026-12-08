@@ -1,6 +1,6 @@
 # yay
 
-A small terminal assistant that runs entirely on your Mac. It chats, reads and writes files, runs shell commands, reads images and uses MCP servers, with every bit of thinking done on-device through [LM Studio](https://lmstudio.ai). Nothing is sent anywhere.
+A small terminal assistant that runs entirely on your Mac. It chats, reads and writes files, runs shell commands, reads images, converts audio and image files and uses MCP servers, with every bit of thinking done on-device through [LM Studio](https://lmstudio.ai). Nothing is sent anywhere.
 
 It is one Python file with no dependencies beyond the standard library.
 
@@ -15,7 +15,7 @@ It is one Python file with no dependencies beyond the standard library.
 
 ## What you need
 
-- An Apple Silicon Mac. It was built and measured on an M5 Pro with 24 GB of memory; the three largest brains need about that much.
+- An Apple Silicon Mac. It was built and measured on an M5 Pro with 24 GB of memory; the four largest brains (Sage, Cyber+, Frontier and Frontier 2) need about that much.
 - LM Studio, with its `lms` command available at `~/.lmstudio/bin/lms`.
 - Python 3.9 or newer and `curl` (both come with macOS).
 
@@ -55,7 +55,7 @@ The repository contains no model files. The first time you pick a brain that isn
 | 7 | Frontier 2 | Qwen 4 35B-A3B | No | 28.0 GB | An all-rounder that also reads images |
 | 8 | Puck | Huihui LFM2.5 8B-A1B | Yes | 5.2 GB | The fastest brain (about 180 tok/s on an M5 Pro) for instant answers and simple commands; it knows the least |
 
-A fresh `yay` tries to load Frontier, `yay "question"` loads Puck, and `yay code` loads Frontier 2. If a brain is already loaded, plain `yay` and `yay "question"` use that one. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium or Cyber with `/model` instead.
+A fresh `yay` tries to load Frontier, `yay "question"` loads Puck, and `yay code` loads Frontier 2. If a brain is already loaded, plain `yay` and `yay "question"` use that one. If you have less than 24 GB of memory, say no to that download and pick Spark, Somnium, Cyber or Puck with `/model` instead.
 
 Frontier 2 is started by yay itself with LM Studio's bundled `llama-server` on port 1235, because LM Studio's loader refuses Qwen 4 on a 24 GB Mac (it counts the model's on-disk lookup table as memory). It keeps running until you switch brains or it has been idle for an hour.
 
