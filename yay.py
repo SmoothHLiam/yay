@@ -200,6 +200,12 @@ class Stream:
 
 
 # ---------------------------------------------------------------- tools
+# so a brain can answer "how do I clear the context?" without searching the disk; keep in step with the commands in main()
+COMMANDS = ("The person talks to you through Yay, a terminal app. If they ask how to do something in Yay itself, answer from this list and do not use a tool: "
+            "/new clears the conversation (the context); /model picks the brain; /think turns deep thinking on or off; ctrl-t or /thoughts shows the thinking; "
+            "/auto runs safe actions without asking; /allow PATTERN and /deny PATTERN set auto mode's rules for this folder; /search QUESTION answers with web search; "
+            "/mem TEXT saves a fact about them; /mcp lists MCP tools, /mcp add NAME URL-OR-COMMAND and /mcp remove NAME change them; /cd FOLDER changes folder; "
+            "ctrl-c stops an answer; ctrl-d quits. You cannot run these yourself; the person types them.")
 HAS_TOOLS = "You can read files, write files and run shell commands here. Look with a tool before answering anything about this machine's files or state; never guess file contents."
 
 
@@ -231,6 +237,7 @@ Project briefing (refreshed every message):
 {HAS_TOOLS}
 When you learn a lasting fact or preference about the person, save it with remember.
 Current directory: {os.getcwd()}
+{COMMANDS}
 {code}
 YOUR JOB. You are {NAME}, one of Yay's brains, and this is who you are.
 If asked who or what you are, what you do or what you specialize in, say you are {NAME} and describe this job in your own words. The person's projects, tools and preferences in the notes above are theirs: never list them as your specialty.
@@ -1147,6 +1154,9 @@ def selftest():
     assert "CODE MODE" not in system_prompt()
     for name, *_ in MODELS:  # every brain has its own job in roles.md, on top of the shared part
         assert role(name) != role("nobody") and role(name).endswith(role("nobody")), name
+    # every command main() handles is in the list the brains are given
+    assert all(c in COMMANDS for c in re.findall(r'cmd (?:==|in) \(?"(/\w+)"', Path(__file__).read_text())) and "/search" in COMMANDS
+    assert COMMANDS in system_prompt()
     assert HAS_TOOLS in system_prompt()  # chat-only brains rely on swapping this exact sentence out
     assert looping("so the answer is 4. let me check again. " * 30) and looping("x" * (THINK_MAX + 1))
     assert not looping(" ".join(f"step {i}: consider case {i * 7}" for i in range(300)))
